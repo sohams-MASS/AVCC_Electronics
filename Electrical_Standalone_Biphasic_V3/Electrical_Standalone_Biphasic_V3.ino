@@ -349,3 +349,223 @@ static void waveformTask(void *) {
     // gap ≤ 500 µs: spin-wait.
   }
 }
+
+// =====================================================================
+//  WEB UI
+// =====================================================================
+static const char* PAGE_HEAD =
+  "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+  "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+  "<title>Saumel Electrical (Burst v3)</title>"
+  "<style>"
+  "body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:14px}"
+  "h1{font-size:18px;margin:0 0 12px}"
+  "table{border-collapse:collapse;width:100%;max-width:920px}"
+  "th,td{padding:6px 8px;border-bottom:1px solid #333;text-align:left}"
+  "th{font-weight:600;background:#1c1c1c}"
+  "input[type=number]{width:72px;background:#222;color:#eee;border:1px solid #333;padding:4px;border-radius:3px}"
+  "select{background:#222;color:#eee;border:1px solid #333;padding:4px;border-radius:3px}"
+  ".ch{text-align:center;font-weight:700;width:40px}"
+  ".btn{display:inline-block;margin:14px 6px 0 0;padding:8px 14px;border-radius:4px;border:0;font-weight:600;cursor:pointer}"
+  ".apply{background:#2266dd;color:#fff}"
+  ".stop{background:#aa3333;color:#fff}"
+  ".save{background:#2a8a3a;color:#fff}"
+  ".neutral{background:#444;color:#eee}"
+  ".dirty{color:#fb6;margin-left:8px;font-size:13px}"
+  ".status{margin-top:14px;font-size:13px;color:#9af}"
+  "</style></head><body>";
+
+// Emits the three <option>s for a channel's polarity select.
+static void sendPolarityOptions(int ch, uint8_t sel) {
+  char buf[320];
+  snprintf(buf, sizeof(buf),
+    "<select name='po%d'>"
+    "<option value='0'%s>cathodic-first</option>"
+    "<option value='1'%s>anodic-first</option>"
+    "<option value='2'%s>alternating</option>"
+    "</select>",
+    ch,
+    sel == POL_CATHODIC_FIRST ? " selected" : "",
+    sel == POL_ANODIC_FIRST   ? " selected" : "",
+    sel == POL_ALTERNATING    ? " selected" : "");
+  server.sendContent(buf);
+}
+
+static void sendChannelRow(int i) {
+  char buf[640];
+  int ch = i + 1;
+  const char* chk = cfgEnable[i] ? " checked" : "";
+  const char* run = chanActive[i] ? "running" : "stopped";
+  snprintf(buf, sizeof(buf),
+    "<tr>"
+      "<td class='ch'>%d</td>"
+      "<td><input type='checkbox' name='en%d' value='1'%s></td>"
+      "<td><input type='number' step='0.1'  min='0.05' name='ph%d' value='%.2f'></td>"
+      "<td><input type='number' step='0.1'  min='%.2f' max='%.2f' name='ih%d' value='%.2f'></td>"
+      "<td><input type='number' step='1'    min='%u'   max='%u'   name='pb%d' value='%u'></td>"
+      "<td><input type='number' step='0.1'  min='%.2f' max='%.2f' name='ib%d' value='%.2f'></td>"
+      "<td><input type='number' step='0.1'  min='%.1f' max='%.1f' name='a%d'  value='%.1f'></td>"
+      "<td><input type='number' step='1'    min='%.2f' max='%.1f' name='dm%d' value='%.1f'></td>"
+      "<td>",
+    ch,
+    ch, chk,
+    ch, cfgPhaseMs[i],
+    MIN_INTRA_HZ, MAX_INTRA_HZ, ch, cfgIntraHz[i],
+    (unsigned)MIN_PULSES, (unsigned)MAX_PULSES, ch, (unsigned)cfgPulses[i],
+    MIN_INTER_S, MAX_INTER_S, ch, cfgInterS[i],
+    MIN_AMP_V, MAX_AMP_V, ch, cfgAmpV[i],
+    MIN_DUR_MIN, MAX_DUR_MIN, ch, cfgDurMin[i]);
+  server.sendContent(buf);
+  sendPolarityOptions(ch, cfgPolarity[i]);
+  // close polarity cell, show per-channel run state
+  char tail[64];
+  snprintf(tail, sizeof(tail), "</td><td>%s</td></tr>", run);
+  server.sendContent(tail);
+}
+
+static void handleRoot() {
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "text/html", "");
+  server.sendContent(PAGE_HEAD);
+
+  char hdr[520];
+  snprintf(hdr, sizeof(hdr),
+    "<h1>Saumel Electrical &mdash; Burst v3 (%s)%s</h1>"
+    "<form method='POST' action='/apply'>"
+    "<table><thead><tr>"
+    "<th>Ch</th><th>On</th><th>Phase (ms)</th><th>Intra Hz</th><th>Pulses/burst</th>"
+    "<th>Inter-burst (s)</th><th>Amp (V)</th><th>Duration (min)</th><th>Polarity</th><th>State</th>"
+    "</tr></thead><tbody>",
+    runningAny ? "running" : "stopped",
+    dirtySettings ? "<span class='dirty'>&#9679; unsaved changes</span>" : "");
+  server.sendContent(hdr);
+
+  for (int i = 0; i < NCH; i++) sendChannelRow(i);
+
+  server.sendContent(
+    "</tbody></table>"
+    "<button class='btn apply'   type='submit'>Apply</button>"
+    "<button class='btn stop'    type='submit' formaction='/stop'>Stop All</button>"
+    "<button class='btn save'    type='submit' formaction='/save'>Save</button>"
+    "<button class='btn neutral' type='submit' formaction='/load'>Load</button>"
+    "<button class='btn neutral' type='submit' formaction='/factory'>Factory Reset</button>"
+    "</form>"
+    "<div class='status'>"
+    "Each channel fires bursts of biphasic pulses: Pulses/burst pulses at Intra Hz, then a "
+    "neutral Inter-burst gap, repeating until Duration elapses (then that channel parks at 0&nbsp;V). "
+    "Phase sets each lobe width; Polarity picks the leading phase (cathodic-first = &minus;V leads, "
+    "the lower-threshold default). Reference: 10 pulses @20&nbsp;Hz (500&nbsp;ms) + 9.5&nbsp;s gap = "
+    "a burst every 10&nbsp;s; 60&nbsp;min &rarr; ~3,600 pulses. Save persists the last-applied config; "
+    "Load reloads it (Apply to use); Factory Reset rewrites the form with defaults (Save to persist)."
+    "</div></body></html>");
+  server.client().stop();
+}
+
+static float argFloatOrDefault(const String &k, float def) {
+  if (!server.hasArg(k)) return def;
+  return server.arg(k).toFloat();
+}
+static long argLongOrDefault(const String &k, long def) {
+  if (!server.hasArg(k)) return def;
+  return server.arg(k).toInt();
+}
+
+static void handleApply() {
+  ApplyMsg m{};
+  m.kind = APPLY_RUN;
+  bool anyEnabled = false;
+
+  for (int i = 0; i < NCH; i++) {
+    String chS = String(i + 1);
+    bool  en  = server.hasArg("en" + chS);
+    float ph  = argFloatOrDefault("ph" + chS, cfgPhaseMs[i]);
+    float ih  = argFloatOrDefault("ih" + chS, cfgIntraHz[i]);
+    long  pb  = argLongOrDefault ("pb" + chS, cfgPulses[i]);
+    float ib  = argFloatOrDefault("ib" + chS, cfgInterS[i]);
+    float a   = argFloatOrDefault("a"  + chS, cfgAmpV[i]);
+    float dm  = argFloatOrDefault("dm" + chS, cfgDurMin[i]);
+    long  po  = argLongOrDefault ("po" + chS, cfgPolarity[i]);
+
+    // Clamp to guardrails.
+    if (ph < 0.05f)         ph = 0.05f;
+    if (ih < MIN_INTRA_HZ)  ih = MIN_INTRA_HZ;
+    if (ih > MAX_INTRA_HZ)  ih = MAX_INTRA_HZ;
+    if (pb < MIN_PULSES)    pb = MIN_PULSES;
+    if (pb > MAX_PULSES)    pb = MAX_PULSES;
+    if (ib < MIN_INTER_S)   ib = MIN_INTER_S;
+    if (ib > MAX_INTER_S)   ib = MAX_INTER_S;
+    if (a  < MIN_AMP_V)     a  = MIN_AMP_V;
+    if (a  > MAX_AMP_V)     a  = MAX_AMP_V;
+    if (dm < MIN_DUR_MIN)   dm = MIN_DUR_MIN;
+    if (dm > MAX_DUR_MIN)   dm = MAX_DUR_MIN;
+    if (po < 0 || po > 2)   po = POL_DEFAULT;
+
+    cfgEnable[i]   = en;
+    cfgPhaseMs[i]  = ph;
+    cfgIntraHz[i]  = ih;
+    cfgPulses[i]   = (uint16_t)pb;
+    cfgInterS[i]   = ib;
+    cfgAmpV[i]     = a;
+    cfgDurMin[i]   = dm;
+    cfgPolarity[i] = (uint8_t)po;
+
+    BurstParams &p = m.params[i];
+    p.phase_us         = (uint32_t)lroundf(ph * 1000.0f);
+    p.intra_period_us  = (uint32_t)lroundf(1.0e6f / ih);
+    p.pulses_per_burst = (uint16_t)pb;
+    p.inter_burst_us   = (uint32_t)lroundf(ib * 1.0e6f);
+    p.pos_code         = voltsToCode(+a);
+    p.neg_code         = voltsToCode(-a);
+    p.neu_code         = NEU_CODE;
+    p.polarity_mode    = (uint8_t)po;
+    burstClamp(p, MIN_PULSE_US);
+
+    m.enabled[i]     = en;
+    m.duration_ms[i] = (uint32_t)lroundf(dm * 60000.0f);
+    if (en) anyEnabled = true;
+  }
+  runningAny    = anyEnabled;
+  dirtySettings = true;
+
+  xQueueSend(applyQueue, &m, 0);
+  server.sendHeader("Location", "/");
+  server.send(303, "text/plain", "");
+}
+
+static void handleStop() {
+  ApplyMsg m{};
+  m.kind = APPLY_STOP_ALL;
+  xQueueSend(applyQueue, &m, 0);
+  runningAny = false;
+
+  server.sendHeader("Location", "/");
+  server.send(303, "text/plain", "");
+}
+
+// Persist whatever is currently in RAM (the last applied / loaded state).
+// Form fields posted with this request are intentionally ignored — Save
+// is decoupled from form edits so a typo in a field can't reach flash
+// without going through Apply first.
+static void handleSave() {
+  saveSettingsToFlash();
+  server.sendHeader("Location", "/");
+  server.send(303, "text/plain", "");
+}
+
+static void handleLoad() {
+  loadSettingsFromFlash();
+  // RAM now matches flash; running channels are untouched (user must
+  // press Apply if they want the loaded values to take effect).
+  server.sendHeader("Location", "/");
+  server.send(303, "text/plain", "");
+}
+
+static void handleFactory() {
+  factoryDefaultsToRAM();
+  server.sendHeader("Location", "/");
+  server.send(303, "text/plain", "");
+}
+
+static void handleNotFound() {
+  server.send(404, "text/plain", "Not found");
+}
