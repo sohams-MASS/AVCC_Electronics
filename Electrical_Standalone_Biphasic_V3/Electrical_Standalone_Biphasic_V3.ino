@@ -400,12 +400,12 @@ static void sendChannelRow(int i) {
     "<tr>"
       "<td class='ch'>%d</td>"
       "<td><input type='checkbox' name='en%d' value='1'%s></td>"
-      "<td><input type='number' step='0.1'  min='0.05' name='ph%d' value='%.2f'></td>"
+      "<td><input type='number' step='0.05' min='0.05' name='ph%d' value='%.2f'></td>"
       "<td><input type='number' step='0.1'  min='%.2f' max='%.2f' name='ih%d' value='%.2f'></td>"
       "<td><input type='number' step='1'    min='%u'   max='%u'   name='pb%d' value='%u'></td>"
       "<td><input type='number' step='0.1'  min='%.2f' max='%.2f' name='ib%d' value='%.2f'></td>"
       "<td><input type='number' step='0.1'  min='%.1f' max='%.1f' name='a%d'  value='%.1f'></td>"
-      "<td><input type='number' step='1'    min='%.2f' max='%.1f' name='dm%d' value='%.1f'></td>"
+      "<td><input type='number' step='0.1'  min='%.2f' max='%.1f' name='dm%d' value='%.1f'></td>"
       "<td>",
     ch,
     ch, chk,
