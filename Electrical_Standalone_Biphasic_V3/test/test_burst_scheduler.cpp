@@ -99,10 +99,40 @@ static void test_one_burst_cathodic() {
   CHECK_EQ(s.nextEdge_us, 10000000);
 }
 
+static void test_polarity_modes() {
+  BurstParams p{};
+  p.phase_us = 2000; p.intra_period_us = 50000; p.pulses_per_burst = 3;
+  p.inter_burst_us = 100000; p.pos_code = 255; p.neg_code = 0; p.neu_code = 128;
+
+  // ANODIC-FIRST: every pulse leads +V then -V
+  p.polarity_mode = POL_ANODIC_FIRST;
+  BurstState a{}; burstArm(a, p, 0);
+  CHECK(a.leadNeg == false);
+  for (int pulse = 0; pulse < 3; pulse++) {
+    CHECK_EQ(burstAdvance(a), 255); // lobe A = +V
+    CHECK_EQ(burstAdvance(a), 0);   // lobe B = -V
+    CHECK_EQ(burstAdvance(a), 128); // rest
+  }
+  CHECK_EQ(a.phase, PH_INTER_REST);
+
+  // ALTERNATING: pulse 1 down-up (-,+), pulse 2 up-down (+,-), pulse 3 down-up
+  p.polarity_mode = POL_ALTERNATING;
+  BurstState b{}; burstArm(b, p, 0);
+  CHECK_EQ(burstAdvance(b), 0);   CHECK_EQ(burstAdvance(b), 255); burstAdvance(b); // pulse1 -,+
+  CHECK_EQ(burstAdvance(b), 255); CHECK_EQ(burstAdvance(b), 0);   burstAdvance(b); // pulse2 +,-
+  CHECK_EQ(burstAdvance(b), 0);   CHECK_EQ(burstAdvance(b), 255); burstAdvance(b); // pulse3 -,+
+  CHECK_EQ(b.phase, PH_INTER_REST);
+  // Next burst resets to down-up (cathodic) start.
+  burstAdvance(b); // consume inter-burst gap -> arm next burst
+  CHECK(b.leadNeg == true);
+  CHECK_EQ(burstAdvance(b), 0);   // first pulse of new burst leads -V again
+}
+
 int main() {
   test_clamp();
   test_arm();
   test_one_burst_cathodic();
+  test_polarity_modes();
   if (g_failures == 0) { printf("ALL TESTS PASSED\n"); return 0; }
   printf("%d FAILURES\n", g_failures); return 1;
 }
