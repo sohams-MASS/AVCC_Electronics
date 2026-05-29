@@ -263,3 +263,89 @@ struct ApplyMsg {
 
 static QueueHandle_t applyQueue = nullptr;
 static const int APPLY_QUEUE_DEPTH = 4;
+
+// ---------- APPLY MESSAGE HANDLER ----------
+static void applyMessage(const ApplyMsg &m) {
+  parkAllNeutral();                       // never leave a channel mid-pulse
+  if (m.kind == APPLY_STOP_ALL) return;
+
+  uint32_t startUs = nowUs() + APPLY_GRACE_US;
+  uint32_t nowMs   = millis();
+  for (uint8_t i = 0; i < NCH; i++) {
+    if (!m.enabled[i]) continue;
+    BurstParams p = m.params[i];
+    burstClamp(p, MIN_PULSE_US);          // defense in depth
+    burstArm(chs[i], p, startUs);
+    chStopAt_ms[i] = nowMs + (APPLY_GRACE_US / 1000) + m.duration_ms[i];
+    chanActive[i]  = true;
+  }
+}
+
+// ---------- SCHEDULER RUNTIME ----------
+// Smallest µs gap from `now` to the next scheduled edge; UINT32_MAX if idle.
+static inline uint32_t usToNextEvent(uint32_t now) {
+  uint32_t minGap = UINT32_MAX;
+  for (uint8_t i = 0; i < NCH; i++) {
+    if (chs[i].phase == PH_IDLE) continue;
+    int32_t gap = (int32_t)(chs[i].nextEdge_us - now);
+    if (gap <= 0) return 0;
+    if ((uint32_t)gap < minGap) minGap = (uint32_t)gap;
+  }
+  return minGap;
+}
+
+// Park any channel whose total duration has elapsed (millis()-based so it
+// survives the ~71-min micros() wrap on long runs).
+static inline void serviceDurations() {
+  uint32_t nowMs = millis();
+  for (uint8_t i = 0; i < NCH; i++) {
+    if (chs[i].phase == PH_IDLE) continue;
+    if ((int32_t)(nowMs - chStopAt_ms[i]) >= 0) {
+      chs[i].phase  = PH_IDLE;
+      chanActive[i] = false;
+      writeChannelCode(i + 1, NEU_CODE);
+    }
+  }
+}
+
+static void waveformTask(void *) {
+  const int MAX_EVENTS_PER_BURST = 200;
+  while (true) {
+    // 1. Drain pending apply messages — newest wins.
+    ApplyMsg m;
+    while (xQueueReceive(applyQueue, &m, 0) == pdTRUE) applyMessage(m);
+
+    // 2. Expire finished channels.
+    serviceDurations();
+
+    // 3. Run the per-channel scheduler.
+    for (int events = 0; events < MAX_EVENTS_PER_BURST; events++) {
+      uint32_t t = nowUs();
+      int8_t fired = -1;
+      for (uint8_t i = 0; i < NCH; i++) {
+        if (chs[i].phase == PH_IDLE) continue;
+        if (due(t, chs[i].nextEdge_us)) {
+          uint8_t code = burstAdvance(chs[i]);   // pure logic decides code + next edge
+          writeChannelCode(i + 1, code);
+          fired = i;
+          break;
+        }
+      }
+      if (fired < 0) break;
+    }
+
+    // 4. Adaptive yield (identical strategy to V2; handles multi-second gaps).
+    uint32_t gap = usToNextEvent(nowUs());
+    if (gap == UINT32_MAX) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    } else if (gap > 5000) {
+      uint32_t sleepMs = (gap - 2000) / 1000;
+      if (sleepMs > 0) vTaskDelay(pdMS_TO_TICKS(sleepMs));
+    } else if (gap > 2000) {
+      vTaskDelay(pdMS_TO_TICKS(1));
+    } else if (gap > 500) {
+      taskYIELD();
+    }
+    // gap ≤ 500 µs: spin-wait.
+  }
+}
