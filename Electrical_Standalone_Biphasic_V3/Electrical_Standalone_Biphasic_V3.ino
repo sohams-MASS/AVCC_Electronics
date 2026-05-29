@@ -392,7 +392,7 @@ static void sendPolarityOptions(int ch, uint8_t sel) {
 }
 
 static void sendChannelRow(int i) {
-  char buf[640];
+  char buf[768];
   int ch = i + 1;
   const char* chk = cfgEnable[i] ? " checked" : "";
   const char* run = chanActive[i] ? "running" : "stopped";
@@ -488,6 +488,7 @@ static void handleApply() {
 
     // Clamp to guardrails.
     if (ph < 0.05f)         ph = 0.05f;
+    if (ph > 1000.0f)       ph = 1000.0f;   // bound the displayed/config value
     if (ih < MIN_INTRA_HZ)  ih = MIN_INTRA_HZ;
     if (ih > MAX_INTRA_HZ)  ih = MAX_INTRA_HZ;
     if (pb < MIN_PULSES)    pb = MIN_PULSES;
