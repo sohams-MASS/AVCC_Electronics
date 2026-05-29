@@ -177,7 +177,7 @@ static inline void parkAllNeutral() {
 
 // ---------- BURST GUARDRAILS ----------
 static const float    MIN_INTRA_HZ   = 0.1f;
-static const float    MAX_INTRA_HZ   = 100.0f;
+static const float    MAX_INTRA_HZ   = 500.0f;
 static const uint16_t MIN_PULSES     = 1;
 static const uint16_t MAX_PULSES     = 1000;
 static const float    MIN_INTER_S    = 0.0f;
