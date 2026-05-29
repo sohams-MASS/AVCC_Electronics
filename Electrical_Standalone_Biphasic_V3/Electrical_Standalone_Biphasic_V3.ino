@@ -7,7 +7,7 @@
 //  duration after which that channel auto-stops (parks neutral).
 //
 //  Per-channel fields (web UI, with reference-protocol defaults):
-//    • Phase (ms)        width of EACH biphasic lobe          (2.0)
+//    • Phase (us)        width of EACH biphasic lobe          (2000)
 //    • Intra Hz          pulse rate inside a burst            (20)
 //    • Pulses/burst      pulses per burst                     (10)
 //    • Inter-burst (s)   neutral gap after each burst         (9.5)
@@ -188,7 +188,7 @@ static const uint8_t  POL_DEFAULT    = POL_CATHODIC_FIRST;
 
 // ---------- CONFIG (loop() only) ----------
 static bool     cfgEnable[NCH];
-static float    cfgPhaseMs[NCH];     // lobe width, ms
+static float    cfgPhaseUs[NCH];     // lobe width, microseconds
 static float    cfgIntraHz[NCH];     // intra-burst pulse rate
 static uint16_t cfgPulses[NCH];      // pulses per burst
 static float    cfgInterS[NCH];      // inter-burst gap, seconds
@@ -206,7 +206,7 @@ static const char* NVS_NS = "saumel_bv3";
 static void factoryDefaultsToRAM() {
   for (int i = 0; i < NCH; i++) {
     cfgEnable[i]   = true;
-    cfgPhaseMs[i]  = 2.0f;
+    cfgPhaseUs[i]  = 2000.0f;
     cfgIntraHz[i]  = 20.0f;
     cfgPulses[i]   = 10;
     cfgInterS[i]   = 9.5f;
@@ -222,7 +222,7 @@ static void loadSettingsFromFlash() {
   for (int i = 0; i < NCH; i++) {
     char k[8];
     snprintf(k, sizeof(k), "en%02d", i); cfgEnable[i]   = prefs.getBool (k, true);
-    snprintf(k, sizeof(k), "ph%02d", i); cfgPhaseMs[i]  = prefs.getFloat(k, 2.0f);
+    snprintf(k, sizeof(k), "pu%02d", i); cfgPhaseUs[i]  = prefs.getFloat(k, 2000.0f);
     snprintf(k, sizeof(k), "ih%02d", i); cfgIntraHz[i]  = prefs.getFloat(k, 20.0f);
     snprintf(k, sizeof(k), "pb%02d", i); cfgPulses[i]   = (uint16_t)prefs.getUInt(k, 10);
     snprintf(k, sizeof(k), "ib%02d", i); cfgInterS[i]   = prefs.getFloat(k, 9.5f);
@@ -239,7 +239,7 @@ static void saveSettingsToFlash() {
   for (int i = 0; i < NCH; i++) {
     char k[8];
     snprintf(k, sizeof(k), "en%02d", i); prefs.putBool (k, cfgEnable[i]);
-    snprintf(k, sizeof(k), "ph%02d", i); prefs.putFloat(k, cfgPhaseMs[i]);
+    snprintf(k, sizeof(k), "pu%02d", i); prefs.putFloat(k, cfgPhaseUs[i]);
     snprintf(k, sizeof(k), "ih%02d", i); prefs.putFloat(k, cfgIntraHz[i]);
     snprintf(k, sizeof(k), "pb%02d", i); prefs.putUInt (k, cfgPulses[i]);
     snprintf(k, sizeof(k), "ib%02d", i); prefs.putFloat(k, cfgInterS[i]);
@@ -400,7 +400,7 @@ static void sendChannelRow(int i) {
     "<tr>"
       "<td class='ch'>%d</td>"
       "<td><input type='checkbox' name='en%d' value='1'%s></td>"
-      "<td><input type='number' step='0.05' min='0.05' name='ph%d' value='%.2f'></td>"
+      "<td><input type='number' step='1'    min='50'   name='ph%d' value='%.0f'></td>"
       "<td><input type='number' step='0.1'  min='%.2f' max='%.2f' name='ih%d' value='%.2f'></td>"
       "<td><input type='number' step='1'    min='%u'   max='%u'   name='pb%d' value='%u'></td>"
       "<td><input type='number' step='0.1'  min='%.2f' max='%.2f' name='ib%d' value='%.2f'></td>"
@@ -409,7 +409,7 @@ static void sendChannelRow(int i) {
       "<td>",
     ch,
     ch, chk,
-    ch, cfgPhaseMs[i],
+    ch, cfgPhaseUs[i],
     MIN_INTRA_HZ, MAX_INTRA_HZ, ch, cfgIntraHz[i],
     (unsigned)MIN_PULSES, (unsigned)MAX_PULSES, ch, (unsigned)cfgPulses[i],
     MIN_INTER_S, MAX_INTER_S, ch, cfgInterS[i],
@@ -433,7 +433,7 @@ static void handleRoot() {
     "<h1>Saumel Electrical &mdash; Burst v3 (%s)%s</h1>"
     "<form method='POST' action='/apply'>"
     "<table><thead><tr>"
-    "<th>Ch</th><th>On</th><th>Phase (ms)</th><th>Intra Hz</th><th>Pulses/burst</th>"
+    "<th>Ch</th><th>On</th><th>Phase (&micro;s)</th><th>Intra Hz</th><th>Pulses/burst</th>"
     "<th>Inter-burst (s)</th><th>Amp (V)</th><th>Duration (min)</th><th>Polarity</th><th>State</th>"
     "</tr></thead><tbody>",
     runningAny ? "running" : "stopped",
@@ -478,7 +478,7 @@ static void handleApply() {
   for (int i = 0; i < NCH; i++) {
     String chS = String(i + 1);
     bool  en  = server.hasArg("en" + chS);
-    float ph  = argFloatOrDefault("ph" + chS, cfgPhaseMs[i]);
+    float ph  = argFloatOrDefault("ph" + chS, cfgPhaseUs[i]);
     float ih  = argFloatOrDefault("ih" + chS, cfgIntraHz[i]);
     long  pb  = argLongOrDefault ("pb" + chS, cfgPulses[i]);
     float ib  = argFloatOrDefault("ib" + chS, cfgInterS[i]);
@@ -487,8 +487,8 @@ static void handleApply() {
     long  po  = argLongOrDefault ("po" + chS, cfgPolarity[i]);
 
     // Clamp to guardrails.
-    if (ph < 0.05f)         ph = 0.05f;
-    if (ph > 1000.0f)       ph = 1000.0f;   // bound the displayed/config value
+    if (ph < (float)MIN_PULSE_US) ph = (float)MIN_PULSE_US;   // 50 us floor
+    if (ph > 1000000.0f)          ph = 1000000.0f;            // 1 s ceiling
     if (ih < MIN_INTRA_HZ)  ih = MIN_INTRA_HZ;
     if (ih > MAX_INTRA_HZ)  ih = MAX_INTRA_HZ;
     if (pb < MIN_PULSES)    pb = MIN_PULSES;
@@ -502,7 +502,7 @@ static void handleApply() {
     if (po < 0 || po > 2)   po = POL_DEFAULT;
 
     cfgEnable[i]   = en;
-    cfgPhaseMs[i]  = ph;
+    cfgPhaseUs[i]  = ph;
     cfgIntraHz[i]  = ih;
     cfgPulses[i]   = (uint16_t)pb;
     cfgInterS[i]   = ib;
@@ -511,7 +511,7 @@ static void handleApply() {
     cfgPolarity[i] = (uint8_t)po;
 
     BurstParams &p = m.params[i];
-    p.phase_us         = (uint32_t)lroundf(ph * 1000.0f);
+    p.phase_us         = (uint32_t)lroundf(ph);
     p.intra_period_us  = (uint32_t)lroundf(1.0e6f / ih);
     p.pulses_per_burst = (uint16_t)pb;
     p.inter_burst_us   = (uint32_t)lroundf(ib * 1.0e6f);
