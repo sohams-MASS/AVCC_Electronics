@@ -569,3 +569,60 @@ static void handleFactory() {
 static void handleNotFound() {
   server.send(404, "text/plain", "Not found");
 }
+
+void setup() {
+  Serial.begin(115200);
+  delay(150);
+  Serial.println();
+  Serial.println("Saumel Electrical standalone (Burst v3 — per-channel burst protocol)");
+
+  loadSettingsFromFlash();
+
+  const int allPins[] = {
+    DB7, DB6, DB5, DB4, DB3, DB2, DB1, DB0,
+    DAC_SEL1, DAC_SEL0, WR1, WR2, WR3
+  };
+  for (int p : allPins) pinMode(p, OUTPUT);
+  digitalWrite(WR1, HIGH);
+  digitalWrite(WR2, HIGH);
+  digitalWrite(WR3, HIGH);
+
+  for (uint8_t i = 0; i < NCH; i++) {
+    chs[i].phase   = PH_IDLE;
+    chanActive[i]  = false;
+    chStopAt_ms[i] = 0;
+    writeChannelCode(i + 1, NEU_CODE);
+  }
+
+  applyQueue = xQueueCreate(APPLY_QUEUE_DEPTH, sizeof(ApplyMsg));
+  if (!applyQueue) {
+    Serial.println("FATAL: queue creation failed");
+    while (true) vTaskDelay(1000);
+  }
+
+  WiFi.mode(WIFI_AP);
+  WiFi.setSleep(false);
+  bool apOk = WiFi.softAP(AP_SSID, AP_PASS, WIFI_CH, false, 4);
+  Serial.printf("softAP: %s\n", apOk ? "OK" : "FAIL");
+  Serial.print("AP IP: "); Serial.println(WiFi.softAPIP());
+
+  server.on("/",        HTTP_GET,  handleRoot);
+  server.on("/apply",   HTTP_POST, handleApply);
+  server.on("/stop",    HTTP_POST, handleStop);
+  server.on("/save",    HTTP_POST, handleSave);
+  server.on("/load",    HTTP_POST, handleLoad);
+  server.on("/factory", HTTP_POST, handleFactory);
+  server.onNotFound(handleNotFound);
+  server.begin();
+  Serial.printf("Web UI ready: connect to '%s' (pw: %s) -> http://192.168.4.1\n",
+                AP_SSID, AP_PASS);
+
+  disableCore1WDT();
+
+  xTaskCreatePinnedToCore(waveformTask, "waveform", 4096, nullptr, 15, nullptr, 1);
+  Serial.println("ready.");
+}
+
+void loop() {
+  server.handleClient();
+}
