@@ -53,9 +53,56 @@ static void test_arm() {
   CHECK_EQ(s.nextEdge_us, 1000);
 }
 
+static void test_one_burst_cathodic() {
+  BurstParams p{};
+  p.phase_us = 2000; p.intra_period_us = 50000; p.pulses_per_burst = 10;
+  p.inter_burst_us = 9500000; p.pos_code = 255; p.neg_code = 0; p.neu_code = 128;
+  p.polarity_mode = POL_CATHODIC_FIRST;
+
+  BurstState s{};
+  burstArm(s, p, 0);
+
+  // Walk all 10 pulses of the first burst.
+  for (int pulse = 0; pulse < 10; pulse++) {
+    uint32_t edgeA = s.nextEdge_us;
+    // LOBE_A: -V leads (cathodic-first)
+    CHECK_EQ(s.phase, PH_LOBE_A);
+    uint8_t cA = burstAdvance(s);
+    CHECK_EQ(cA, 0);                       // neg_code
+    CHECK_EQ(s.phase, PH_LOBE_B);
+    CHECK_EQ(s.nextEdge_us - edgeA, 2000); // lobe A is 2 ms
+
+    // LOBE_B: +V trails
+    uint8_t cB = burstAdvance(s);
+    CHECK_EQ(cB, 255);                      // pos_code
+    CHECK_EQ(s.phase, PH_INTRA_REST);
+    CHECK_EQ(s.nextEdge_us - edgeA, 4000);  // +2 ms
+
+    // INTRA_REST: neutral for remainder of the 50 ms period
+    uint8_t cR = burstAdvance(s);
+    CHECK_EQ(cR, 128);                      // neu_code
+    CHECK_EQ(s.nextEdge_us - edgeA, 50000); // full intra period consumed
+    CHECK_EQ(s.pulseIdx, pulse + 1);
+  }
+
+  // After the 10th pulse's INTRA_REST we are in the inter-burst gap.
+  CHECK_EQ(s.phase, PH_INTER_REST);
+  uint32_t beforeGap = s.nextEdge_us;
+  uint8_t cGap = burstAdvance(s);
+  CHECK_EQ(cGap, 128);                      // neutral during the gap
+  CHECK_EQ(s.nextEdge_us - beforeGap, 9500000); // 9.5 s gap
+  CHECK_EQ(s.phase, PH_LOBE_A);             // next burst armed
+  CHECK_EQ(s.pulseIdx, 0);
+  CHECK(s.leadNeg == true);                 // restarts cathodic-first
+
+  // Total burst cycle from t=0 to next burst start = 10*50ms + 9.5s = 10 s
+  CHECK_EQ(s.nextEdge_us, 10000000);
+}
+
 int main() {
   test_clamp();
   test_arm();
+  test_one_burst_cathodic();
   if (g_failures == 0) { printf("ALL TESTS PASSED\n"); return 0; }
   printf("%d FAILURES\n", g_failures); return 1;
 }

@@ -59,3 +59,49 @@ inline void burstArm(BurstState& s, const BurstParams& p, uint32_t startAt_us) {
   s.leadNeg     = burstStartLeadNeg(p.polarity_mode);
   s.nextEdge_us = startAt_us;
 }
+
+// Advance the state machine one transition. Returns the DAC code to write
+// NOW for the phase being entered, and updates phase / nextEdge_us / pulseIdx
+// / leadNeg. Mirrors the per-phase structure of V2's advanceChannel().
+inline uint8_t burstAdvance(BurstState& s) {
+  uint8_t code;
+  switch (s.phase) {
+    case PH_LOBE_A:                              // leading lobe
+      code = s.leadNeg ? s.p.neg_code : s.p.pos_code;
+      s.phase = PH_LOBE_B;
+      s.nextEdge_us += s.p.phase_us;
+      break;
+
+    case PH_LOBE_B:                              // trailing lobe (opposite)
+      code = s.leadNeg ? s.p.pos_code : s.p.neg_code;
+      s.phase = PH_INTRA_REST;
+      s.nextEdge_us += s.p.phase_us;
+      break;
+
+    case PH_INTRA_REST: {                        // neutral, rest of intra period
+      code = s.p.neu_code;
+      uint32_t biphasic  = 2u * s.p.phase_us;
+      uint32_t intraRest = (s.p.intra_period_us > biphasic)
+                           ? (s.p.intra_period_us - biphasic) : 0u;
+      s.pulseIdx++;
+      if (s.p.polarity_mode == POL_ALTERNATING) s.leadNeg = !s.leadNeg;
+      s.nextEdge_us += intraRest;
+      s.phase = (s.pulseIdx < s.p.pulses_per_burst) ? PH_LOBE_A : PH_INTER_REST;
+      break;
+    }
+
+    case PH_INTER_REST:                          // neutral inter-burst gap
+      code = s.p.neu_code;
+      s.pulseIdx    = 0;
+      s.leadNeg     = burstStartLeadNeg(s.p.polarity_mode);
+      s.nextEdge_us += s.p.inter_burst_us;
+      s.phase       = PH_LOBE_A;
+      break;
+
+    case PH_IDLE:
+    default:
+      code = s.p.neu_code;
+      break;
+  }
+  return code;
+}
