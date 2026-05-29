@@ -45,3 +45,17 @@ inline void burstClamp(BurstParams& p, uint32_t min_pulse_us) {
   if (p.phase_us > half) p.phase_us = half;
   if (p.pulses_per_burst < 1) p.pulses_per_burst = 1;
 }
+
+// Cathodic-first and alternating both begin a burst with the -V lobe
+// leading; anodic-first begins with the +V lobe.
+inline bool burstStartLeadNeg(uint8_t polarity_mode) {
+  return polarity_mode != POL_ANODIC_FIRST;
+}
+
+inline void burstArm(BurstState& s, const BurstParams& p, uint32_t startAt_us) {
+  s.p           = p;
+  s.phase       = PH_LOBE_A;
+  s.pulseIdx    = 0;
+  s.leadNeg     = burstStartLeadNeg(p.polarity_mode);
+  s.nextEdge_us = startAt_us;
+}

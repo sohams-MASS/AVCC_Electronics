@@ -29,8 +29,33 @@ static void test_clamp() {
   CHECK_EQ(r.pulses_per_burst, 1);
 }
 
+static void test_arm() {
+  BurstParams p{};
+  p.phase_us = 2000; p.intra_period_us = 50000; p.pulses_per_burst = 10;
+  p.inter_burst_us = 9500000; p.pos_code = 255; p.neg_code = 0; p.neu_code = 128;
+
+  // cathodic-first and alternating start with -V (down) leading
+  p.polarity_mode = POL_CATHODIC_FIRST;
+  CHECK(burstStartLeadNeg(p.polarity_mode) == true);
+  p.polarity_mode = POL_ALTERNATING;
+  CHECK(burstStartLeadNeg(p.polarity_mode) == true);
+  // anodic-first starts with +V (up) leading
+  p.polarity_mode = POL_ANODIC_FIRST;
+  CHECK(burstStartLeadNeg(p.polarity_mode) == false);
+
+  // burstArm initializes the state cleanly
+  BurstState s{};
+  p.polarity_mode = POL_CATHODIC_FIRST;
+  burstArm(s, p, 1000);
+  CHECK_EQ(s.phase, PH_LOBE_A);
+  CHECK_EQ(s.pulseIdx, 0);
+  CHECK(s.leadNeg == true);
+  CHECK_EQ(s.nextEdge_us, 1000);
+}
+
 int main() {
   test_clamp();
+  test_arm();
   if (g_failures == 0) { printf("ALL TESTS PASSED\n"); return 0; }
   printf("%d FAILURES\n", g_failures); return 1;
 }
