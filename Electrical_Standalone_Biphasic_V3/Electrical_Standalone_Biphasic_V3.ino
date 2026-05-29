@@ -366,6 +366,7 @@ static const char* PAGE_HEAD =
   "input[type=number]{width:72px;background:#222;color:#eee;border:1px solid #333;padding:4px;border-radius:3px}"
   "select{background:#222;color:#eee;border:1px solid #333;padding:4px;border-radius:3px}"
   ".ch{text-align:center;font-weight:700;width:40px}"
+  ".cap{display:block;font-size:11px;color:#888;margin-top:2px}"
   ".btn{display:inline-block;margin:14px 6px 0 0;padding:8px 14px;border-radius:4px;border:0;font-weight:600;cursor:pointer}"
   ".apply{background:#2266dd;color:#fff}"
   ".stop{background:#aa3333;color:#fff}"
@@ -400,7 +401,8 @@ static void sendChannelRow(int i) {
     "<tr>"
       "<td class='ch'>%d</td>"
       "<td><input type='checkbox' name='en%d' value='1'%s></td>"
-      "<td><input type='number' step='1'    min='50'   name='ph%d' value='%.0f'></td>"
+      "<td><input type='number' step='1'    min='50'   name='ph%d' value='%.0f'>"
+        "<span class='cap' id='cap%d'></span></td>"
       "<td><input type='number' step='0.1'  min='%.2f' max='%.2f' name='ih%d' value='%.2f'></td>"
       "<td><input type='number' step='1'    min='%u'   max='%u'   name='pb%d' value='%u'></td>"
       "<td><input type='number' step='0.1'  min='%.2f' max='%.2f' name='ib%d' value='%.2f'></td>"
@@ -409,7 +411,7 @@ static void sendChannelRow(int i) {
       "<td>",
     ch,
     ch, chk,
-    ch, cfgPhaseUs[i],
+    ch, cfgPhaseUs[i], ch,
     MIN_INTRA_HZ, MAX_INTRA_HZ, ch, cfgIntraHz[i],
     (unsigned)MIN_PULSES, (unsigned)MAX_PULSES, ch, (unsigned)cfgPulses[i],
     MIN_INTER_S, MAX_INTER_S, ch, cfgInterS[i],
@@ -456,8 +458,34 @@ static void handleRoot() {
     "Phase sets each lobe width; Polarity picks the leading phase (cathodic-first = &minus;V leads, "
     "the lower-threshold default). Reference: 10 pulses @20&nbsp;Hz (500&nbsp;ms) + 9.5&nbsp;s gap = "
     "a burst every 10&nbsp;s; 60&nbsp;min &rarr; ~3,600 pulses. Save persists the last-applied config; "
-    "Load reloads it (Apply to use); Factory Reset rewrites the form with defaults (Save to persist)."
-    "</div></body></html>");
+    "Load reloads it (Apply to use); Factory Reset rewrites the form with defaults (Save to persist). "
+    "At high Intra&nbsp;Hz each phase is capped to half the period (shown under each Phase field); "
+    "e.g. 500&nbsp;Hz &rarr; &le;1000&nbsp;&micro;s/phase."
+    "</div>"
+    "<script>"
+    "(function(){"
+    "function upd(ch){"
+    "var ih=document.querySelector('[name=ih'+ch+']');"
+    "var ph=document.querySelector('[name=ph'+ch+']');"
+    "var cap=document.getElementById('cap'+ch);"
+    "if(!ih||!ph||!cap)return;"
+    "var f=parseFloat(ih.value);"
+    "if(!(f>0)){cap.innerHTML='';return;}"
+    "var m=Math.floor(1e6/(2*f));"
+    "ph.max=m;"
+    "cap.innerHTML='max '+m+' &micro;s';"
+    "cap.style.color=(parseFloat(ph.value)>m)?'#fb6':'#888';"
+    "}"
+    "document.querySelectorAll('[name^=ih]').forEach(function(el){"
+    "var ch=el.name.slice(2);"
+    "upd(ch);"
+    "el.addEventListener('input',function(){upd(ch);});"
+    "var ph=document.querySelector('[name=ph'+ch+']');"
+    "if(ph)ph.addEventListener('input',function(){upd(ch);});"
+    "});"
+    "})();"
+    "</script>"
+    "</body></html>");
   server.client().stop();
 }
 
