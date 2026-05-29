@@ -174,3 +174,92 @@ static inline void parkAllNeutral() {
     writeChannelCode(i + 1, NEU_CODE);
   }
 }
+
+// ---------- BURST GUARDRAILS ----------
+static const float    MIN_INTRA_HZ   = 0.1f;
+static const float    MAX_INTRA_HZ   = 100.0f;
+static const uint16_t MIN_PULSES     = 1;
+static const uint16_t MAX_PULSES     = 1000;
+static const float    MIN_INTER_S    = 0.0f;
+static const float    MAX_INTER_S    = 600.0f;     // 10 min cap
+static const float    MIN_DUR_MIN    = 0.1f;
+static const float    MAX_DUR_MIN    = 1440.0f;    // 24 h cap
+static const uint8_t  POL_DEFAULT    = POL_CATHODIC_FIRST;
+
+// ---------- CONFIG (loop() only) ----------
+static bool     cfgEnable[NCH];
+static float    cfgPhaseMs[NCH];     // lobe width, ms
+static float    cfgIntraHz[NCH];     // intra-burst pulse rate
+static uint16_t cfgPulses[NCH];      // pulses per burst
+static float    cfgInterS[NCH];      // inter-burst gap, seconds
+static float    cfgAmpV[NCH];        // 0..15 V
+static float    cfgDurMin[NCH];      // total run, minutes
+static uint8_t  cfgPolarity[NCH];    // PolarityMode
+
+static bool runningAny    = false;
+static bool dirtySettings = false;
+
+// ---------- FACTORY DEFAULTS + NVS ----------
+static Preferences prefs;
+static const char* NVS_NS = "saumel_bv3";
+
+static void factoryDefaultsToRAM() {
+  for (int i = 0; i < NCH; i++) {
+    cfgEnable[i]   = true;
+    cfgPhaseMs[i]  = 2.0f;
+    cfgIntraHz[i]  = 20.0f;
+    cfgPulses[i]   = 10;
+    cfgInterS[i]   = 9.5f;
+    cfgAmpV[i]     = MAX_AMP_V;
+    cfgDurMin[i]   = 60.0f;
+    cfgPolarity[i] = POL_DEFAULT;
+  }
+  dirtySettings = true;
+}
+
+static void loadSettingsFromFlash() {
+  prefs.begin(NVS_NS, true);
+  for (int i = 0; i < NCH; i++) {
+    char k[8];
+    snprintf(k, sizeof(k), "en%02d", i); cfgEnable[i]   = prefs.getBool (k, true);
+    snprintf(k, sizeof(k), "ph%02d", i); cfgPhaseMs[i]  = prefs.getFloat(k, 2.0f);
+    snprintf(k, sizeof(k), "ih%02d", i); cfgIntraHz[i]  = prefs.getFloat(k, 20.0f);
+    snprintf(k, sizeof(k), "pb%02d", i); cfgPulses[i]   = (uint16_t)prefs.getUInt(k, 10);
+    snprintf(k, sizeof(k), "ib%02d", i); cfgInterS[i]   = prefs.getFloat(k, 9.5f);
+    snprintf(k, sizeof(k), "a%02d",  i); cfgAmpV[i]     = prefs.getFloat(k, MAX_AMP_V);
+    snprintf(k, sizeof(k), "dm%02d", i); cfgDurMin[i]   = prefs.getFloat(k, 60.0f);
+    snprintf(k, sizeof(k), "po%02d", i); cfgPolarity[i] = (uint8_t)prefs.getUChar(k, POL_DEFAULT);
+  }
+  prefs.end();
+  dirtySettings = false;
+}
+
+static void saveSettingsToFlash() {
+  prefs.begin(NVS_NS, false);
+  for (int i = 0; i < NCH; i++) {
+    char k[8];
+    snprintf(k, sizeof(k), "en%02d", i); prefs.putBool (k, cfgEnable[i]);
+    snprintf(k, sizeof(k), "ph%02d", i); prefs.putFloat(k, cfgPhaseMs[i]);
+    snprintf(k, sizeof(k), "ih%02d", i); prefs.putFloat(k, cfgIntraHz[i]);
+    snprintf(k, sizeof(k), "pb%02d", i); prefs.putUInt (k, cfgPulses[i]);
+    snprintf(k, sizeof(k), "ib%02d", i); prefs.putFloat(k, cfgInterS[i]);
+    snprintf(k, sizeof(k), "a%02d",  i); prefs.putFloat(k, cfgAmpV[i]);
+    snprintf(k, sizeof(k), "dm%02d", i); prefs.putFloat(k, cfgDurMin[i]);
+    snprintf(k, sizeof(k), "po%02d", i); prefs.putUChar(k, cfgPolarity[i]);
+  }
+  prefs.end();
+  dirtySettings = false;
+}
+
+// ---------- CROSS-TASK APPLY MESSAGE + QUEUE ----------
+enum ApplyKind : uint8_t { APPLY_RUN = 1, APPLY_STOP_ALL = 2 };
+
+struct ApplyMsg {
+  ApplyKind   kind;
+  bool        enabled[NCH];
+  BurstParams params[NCH];     // pre-clamped per-channel burst params
+  uint32_t    duration_ms[NCH];
+};
+
+static QueueHandle_t applyQueue = nullptr;
+static const int APPLY_QUEUE_DEPTH = 4;
