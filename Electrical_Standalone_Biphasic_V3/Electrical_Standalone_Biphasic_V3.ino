@@ -161,7 +161,7 @@ static const uint8_t NEU_CODE = CODE_NEU;
 static BurstState chs[NCH];
 
 // Per-channel auto-stop deadline (millis). 0 == not running.
-static uint32_t chStopAt_ms[NCH];
+static volatile uint32_t chStopAt_ms[NCH];
 
 // Published to the web UI so it can show per-channel running state.
 static volatile bool chanActive[NCH];
@@ -421,7 +421,7 @@ static void sendChannelRow(int i) {
   sendPolarityOptions(ch, cfgPolarity[i]);
   // close polarity cell, show per-channel run state
   char tail[64];
-  snprintf(tail, sizeof(tail), "</td><td>%s</td></tr>", run);
+  snprintf(tail, sizeof(tail), "</td><td id='st%d'>%s</td></tr>", ch, run);
   server.sendContent(tail);
 }
 
@@ -432,7 +432,7 @@ static void handleRoot() {
 
   char hdr[520];
   snprintf(hdr, sizeof(hdr),
-    "<h1>Saumel Electrical &mdash; Burst v3 (%s)%s</h1>"
+    "<h1>Saumel Electrical &mdash; Burst v3 (<span id='hstate'>%s</span>)%s</h1>"
     "<form method='POST' action='/apply'>"
     "<table><thead><tr>"
     "<th>Ch</th><th>On</th><th>Phase (&micro;s)</th><th>Intra Hz</th><th>Pulses/burst</th>"
@@ -483,6 +483,20 @@ static void handleRoot() {
     "var ph=document.querySelector('[name=ph'+ch+']');"
     "if(ph)ph.addEventListener('input',function(){upd(ch);});"
     "});"
+    "function poll(){"
+    "fetch('/status').then(function(r){return r.json();}).then(function(a){"
+    "var any=false;"
+    "a.forEach(function(o,i){"
+    "var st=document.getElementById('st'+(i+1));"
+    "if(!st)return;"
+    "if(o.a){st.textContent=o.r>0?('running ('+o.r+'s)'):'running';st.style.color='#7d7';any=true;}"
+    "else{st.textContent='stopped';st.style.color='#888';}"
+    "});"
+    "var h=document.getElementById('hstate');"
+    "if(h)h.textContent=any?'running':'stopped';"
+    "}).catch(function(){});"
+    "}"
+    "setInterval(poll,2000);poll();"
     "})();"
     "</script>"
     "</body></html>");
@@ -599,6 +613,28 @@ static void handleNotFound() {
   server.send(404, "text/plain", "Not found");
 }
 
+// Live per-channel run state for the UI poller. Returns a compact JSON array
+// [{"a":1,"r":3580}, ...] where a = active (1/0) and r = whole seconds left
+// until this channel's duration elapses (0 if stopped or already past).
+static void handleStatus() {
+  char js[320];
+  int n = 0;
+  js[n++] = '[';
+  uint32_t now = millis();
+  for (uint8_t i = 0; i < NCH; i++) {
+    long rem = 0;
+    if (chanActive[i]) {
+      int32_t d = (int32_t)(chStopAt_ms[i] - now);
+      rem = (d > 0) ? (d / 1000) : 0;
+    }
+    n += snprintf(js + n, sizeof(js) - n, "%s{\"a\":%d,\"r\":%ld}",
+                  (i ? "," : ""), chanActive[i] ? 1 : 0, rem);
+  }
+  if (n < (int)sizeof(js) - 1) js[n++] = ']';
+  js[n] = '\0';
+  server.send(200, "application/json", js);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(150);
@@ -641,6 +677,7 @@ void setup() {
   server.on("/save",    HTTP_POST, handleSave);
   server.on("/load",    HTTP_POST, handleLoad);
   server.on("/factory", HTTP_POST, handleFactory);
+  server.on("/status",  HTTP_GET,  handleStatus);
   server.onNotFound(handleNotFound);
   server.begin();
   Serial.printf("Web UI ready: connect to '%s' (pw: %s) -> http://192.168.4.1\n",
